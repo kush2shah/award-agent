@@ -53,6 +53,20 @@
   details.activity[open] summary::before { content:'▾ '; }
   details.activity[open] summary { border-bottom:1px solid var(--line); }
   details.activity .toolcall, details.activity .result { margin:8px; max-width:none; }
+  /* --- framework x-ray --- */
+  .xtoggle { font-size:12px; color:var(--muted); display:inline-flex; align-items:center; gap:6px; cursor:pointer; margin-top:9px; }
+  .xtoggle input { accent-color:var(--accent); }
+  .xbadges { display:none; gap:5px; margin-bottom:6px; flex-wrap:wrap; }
+  .wrap.xray .xbadges { display:flex; }
+  .xbadge { font-size:10px; font-weight:700; letter-spacing:.03em; padding:1px 7px; border-radius:6px; text-transform:uppercase; white-space:nowrap; }
+  .xbadge.lc  { background:rgba(139,92,246,.16); color:var(--accent); border:1px solid var(--accent); }
+  .xbadge.lg  { background:rgba(20,184,166,.16); color:#14b8a6; border:1px solid #14b8a6; }
+  .xbadge.you { background:var(--toolbg); color:var(--muted); border:1px solid var(--line); }
+  .legend { display:none; gap:7px; align-items:center; flex-wrap:wrap; margin-top:9px; font-size:11px; }
+  .wrap.xray .legend { display:flex; }
+  .legend .xbadge { display:inline-block; }
+  .legend .note { color:var(--muted); flex-basis:100%; margin-top:2px; font-family:ui-monospace,Menlo,monospace; font-size:10.5px; }
+  .wrap.xray .gate { outline:2px dashed #14b8a6; outline-offset:3px; }
   .toolcall { align-self:flex-start; font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
     font-size:12.5px; color:var(--muted); background:var(--toolbg); border:1px solid var(--line);
     padding:6px 11px; border-radius:10px; max-width:90%; overflow-x:auto; }
@@ -98,6 +112,13 @@
     <div class="title">✈️ <span>Award Agent</span></div>
     <div class="sub">Cached seats.aero search · deterministic policy · human-approved booking</div>
     <div class="status" id="status"></div>
+    <label class="xtoggle"><input type="checkbox" id="xray" onchange="toggleXray(this.checked)"> 🔬 Framework x-ray — show what LangChain / LangGraph do</label>
+    <div class="legend">
+      <span class="xbadge lc">LangChain</span>
+      <span class="xbadge lg">LangGraph</span>
+      <span class="xbadge you">your code</span>
+      <span class="note">every Send / decision = agent.invoke() on a compiled LangGraph · state persisted by InMemorySaver, keyed by thread_id</span>
+    </div>
   </header>
 
   <div id="feed">
@@ -188,11 +209,11 @@ function render(data){
 function addActivity(items){
   const names = [...new Set(items.filter(i=>i.kind==='tool_call').map(i=>i.name))];
   const inner = items.map(i => i.kind==='tool_call'
-    ? `<div class="toolcall">🔧 <b>${esc(i.name)}</b>(${esc(JSON.stringify(i.args))})</div>`
-    : `<div class="result ${i.status||''}">↳ ${esc(i.text)}</div>`).join('');
+    ? `<div class="toolcall">${badgesHtml([['lg','tool node']])}🔧 <b>${esc(i.name)}</b>(${esc(JSON.stringify(i.args))})</div>`
+    : `<div class="result ${i.status||''}">${badgesHtml([['you','your tool → ToolMessage']])}↳ ${esc(i.text)}</div>`).join('');
   const d = document.createElement('details'); d.className='activity';
   const n = items.length;
-  d.innerHTML = `<summary>Agent activity · ${n} step${n>1?'s':''}${names.length?' · '+esc(names.join(', ')):''}</summary>${inner}`;
+  d.innerHTML = `<summary>${badgesHtml([['lc','create_agent · agent loop']])}Agent activity · ${n} step${n>1?'s':''}${names.length?' · '+esc(names.join(', ')):''}</summary>${inner}`;
   feed.appendChild(d); feed.scrollTop = feed.scrollHeight;
 }
 
@@ -247,13 +268,26 @@ function mdToHtml(text){
   flushPara(); closeList();
   return html.join('');
 }
+// --- framework x-ray badges ---
+function xbadge(kind, text){ return `<span class="xbadge ${kind}">${esc(text)}</span>`; }
+function badgesHtml(pairs){ return `<div class="xbadges">${pairs.map(([k,t])=>xbadge(k,t)).join('')}</div>`; }
+function tagEl(el, pairs){ el.insertAdjacentHTML('afterbegin', badgesHtml(pairs)); }
+function toggleXray(on){ document.querySelector('.wrap').classList.toggle('xray', on); }
+
 function addUser(t){ bubble('user', esc(t)); }
-function addAssistant(t){ bubble('assistant', mdToHtml(t)); }
+function addAssistant(t){
+  const row = bubble('assistant', mdToHtml(t));
+  tagEl(row.querySelector('.bubble'), [['lc','model node → Claude']]);
+}
 function addToolCall(name,args){ const d=document.createElement('div'); d.className='toolcall';
   d.innerHTML=`🔧 <b>${esc(name)}</b>(${esc(JSON.stringify(args))})`; feed.appendChild(d); }
 function addResult(text,status,name){ const d=document.createElement('div'); d.className='result '+(status||'');
   const icon = status==='veto'?'❌ ':status==='hold'?'✅ ':'↳ ';
-  d.textContent = icon + text; feed.appendChild(d); }
+  let badges = [];
+  if(status==='veto') badges = [['lc','wrap_tool_call middleware'],['you','your policy rule']];
+  else if(status==='hold') badges = [['lg','resumed · Command(resume)'],['you','your book_award tool']];
+  d.innerHTML = (badges.length?badgesHtml(badges):'') + esc(icon + text);
+  feed.appendChild(d); }
 
 function addGate(intr){
   const a = intr.args;
@@ -261,6 +295,7 @@ function addGate(intr){
   const rows = Object.entries(a).map(([k,v])=>`<b>${esc(k)}</b><span>${esc(String(v))}</span>`).join('');
   const canEdit = intr.allowed_decisions.includes('edit');
   d.innerHTML = `
+    ${badgesHtml([['lg','LangGraph interrupt() — run paused + checkpointed'],['lc','HumanInTheLoopMiddleware']])}
     <h3>⏸ Approval needed — ${esc(intr.name)}</h3>
     <div class="kv">${rows}</div>
     <div class="gate-actions">
